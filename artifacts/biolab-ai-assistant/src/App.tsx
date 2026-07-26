@@ -3,7 +3,7 @@ import { useGenerateLabReport } from '@workspace/api-client-react';
 import type { LabReport } from '@workspace/api-client-react';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { AlertCircle, ArrowRight, Beaker, Check, ClipboardList, FlaskConical, LoaderCircle, RotateCcw, Sparkles, TestTube2 } from 'lucide-react';
+import { AlertCircle, ArrowRight, Beaker, Check, CheckCircle2, Clipboard, ClipboardList, FileDown, FlaskConical, LoaderCircle, RotateCcw, Sparkles, TestTube2 } from 'lucide-react';
 import { useState } from 'react';
 import { Route, Switch, Router as WouterRouter } from 'wouter';
 import NotFound from '@/pages/not-found';
@@ -23,6 +23,126 @@ const initialForm: FormState = {
   materials: '',
   observations: '',
 };
+
+function getReportText(form: FormState, report: LabReport) {
+  const sections = [
+    ['Principle', report.principle],
+    ['Procedure', report.procedure],
+    ['Precautions', report.precautions],
+    ['Conclusion', report.conclusion],
+  ];
+
+  return [
+    form.experimentName || 'Untitled experiment',
+    '',
+    'Aim',
+    form.aim || 'Not provided',
+    '',
+    'Materials',
+    form.materials || 'Not provided',
+    '',
+    'Observations / Results',
+    form.observations || 'Not provided',
+    '',
+    ...sections.flatMap(([title, body]) => [title, body, '']),
+    'Viva Questions with Answers',
+    ...report.vivaQuestions.flatMap(({ question, answer }, index) => [
+      `${index + 1}. ${question}`,
+      `Answer: ${answer}`,
+      '',
+    ]),
+    'Generated with BioLab AI Assistant. Review this study draft against your practical manual before submission.',
+  ].join('\n');
+}
+
+function escapePdfText(value: string) {
+  return value
+    .replace(/[^\x20-\x7E]/g, (character) => (character === '·' ? '-' : ' '))
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+function wrapPdfLine(value: string, maxCharacters = 86) {
+  if (!value.trim()) return [''];
+  const words = value.trim().split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const next = current ? `${current} ${word}` : word;
+    if (next.length > maxCharacters && current) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = next;
+    }
+  }
+
+  if (current) lines.push(current);
+  return lines;
+}
+
+function downloadReportPdf(form: FormState, report: LabReport) {
+  const sourceLines = getReportText(form, report).split('\n');
+  const lines = sourceLines.flatMap((line) => wrapPdfLine(line));
+  const linesPerPage = 46;
+  const pages: string[][] = [];
+
+  for (let index = 0; index < lines.length; index += linesPerPage) {
+    pages.push(lines.slice(index, index + linesPerPage));
+  }
+
+  const objects: string[] = [];
+  const addObject = (content: string) => {
+    objects.push(content);
+    return objects.length;
+  };
+
+  addObject('<< /Type /Catalog /Pages 2 0 R >>');
+  addObject('');
+  addObject('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  const pageIds: number[] = [];
+
+  for (const pageLines of pages) {
+    let content = '';
+    pageLines.forEach((line, index) => {
+      const y = 742 - index * 15;
+      content += `BT /F1 10 Tf 54 ${y} Td (${escapePdfText(line)}) Tj ET\n`;
+    });
+    const contentId = addObject(`<< /Length ${content.length} >>\nstream\n${content}endstream`);
+    const pageId = addObject(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`,
+    );
+    pageIds.push(pageId);
+  }
+
+  objects[1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(pdf.length);
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+
+  const xrefOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  offsets.slice(1).forEach((offset) => {
+    pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  });
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+  const blob = new Blob([pdf], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `${(form.experimentName || 'biolab-report').trim().replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.pdf`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
 
 function Field({
   id,
@@ -90,12 +210,49 @@ function EmptyReport() {
 }
 
 function GeneratedReport({ form, report }: { form: FormState; report: LabReport }) {
+  const [actionMessage, setActionMessage] = useState('');
+  const [actionError, setActionError] = useState('');
   const reportSections = [
     { title: 'Principle', body: report.principle },
     { title: 'Procedure', body: report.procedure },
     { title: 'Precautions', body: report.precautions },
     { title: 'Conclusion', body: report.conclusion },
   ];
+
+  const handleCopy = async () => {
+    const text = getReportText(form, report);
+    setActionError('');
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const textArea = document.createElement('textarea');
+        textArea.value = text;
+        textArea.style.position = 'fixed';
+        textArea.style.opacity = '0';
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand('copy');
+        textArea.remove();
+      }
+      setActionMessage('Report copied to clipboard.');
+    } catch {
+      setActionMessage('');
+      setActionError('Copy failed. Please select the report text and copy it manually.');
+    }
+  };
+
+  const handleDownload = () => {
+    try {
+      downloadReportPdf(form, report);
+      setActionError('');
+      setActionMessage('PDF download started.');
+    } catch {
+      setActionMessage('');
+      setActionError('The PDF could not be created. Please try again.');
+    }
+  };
 
   return (
     <div className="report-enter space-y-6">
@@ -121,6 +278,31 @@ function GeneratedReport({ form, report }: { form: FormState; report: LabReport 
           <p className="mt-1 text-sm leading-6 text-[hsl(var(--foreground))]">{form.aim}</p>
         </div>
       )}
+
+      <div className="report-actions rounded-2xl border border-[hsl(var(--card-border))] bg-[hsl(var(--muted))]/45 p-3">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" data-testid="button-copy-report" onClick={() => void handleCopy()} className="report-action-button inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[hsl(var(--primary))] px-4 py-2.5 text-sm font-semibold text-[hsl(var(--primary-foreground))] sm:w-auto">
+            {actionMessage.includes('copied') ? <CheckCircle2 size={16} /> : <Clipboard size={16} />}
+            {actionMessage.includes('copied') ? 'Copied' : 'Copy report'}
+          </button>
+          <button type="button" data-testid="button-download-pdf" onClick={handleDownload} className="report-action-button inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[hsl(var(--primary))]/30 bg-[hsl(var(--card))] px-4 py-2.5 text-sm font-semibold text-[hsl(var(--primary))] sm:w-auto">
+            <FileDown size={16} />
+            Download PDF
+          </button>
+        </div>
+        {actionMessage && !actionMessage.includes('copied') && (
+          <p className="mt-2 flex items-center gap-1.5 px-1 text-xs font-medium text-[hsl(var(--primary))]" role="status">
+            <Check size={13} />
+            {actionMessage}
+          </p>
+        )}
+        {actionError && (
+          <p className="mt-2 flex items-center gap-1.5 px-1 text-xs font-medium text-[hsl(var(--destructive))]" role="alert">
+            <AlertCircle size={13} />
+            {actionError}
+          </p>
+        )}
+      </div>
 
        <div className="grid gap-4">
         {reportSections.map((section) => (
@@ -172,17 +354,21 @@ function Home() {
 
   const handleGenerate = async () => {
     setReport(null);
-    await reportMutation.mutateAsync(
-      { data: form },
-      {
-        onSuccess: (generatedReport) => {
-          setReport(generatedReport);
-          window.requestAnimationFrame(() => {
-            document.getElementById('report-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          });
+    try {
+      await reportMutation.mutateAsync(
+        { data: form },
+        {
+          onSuccess: (generatedReport) => {
+            setReport(generatedReport);
+            window.requestAnimationFrame(() => {
+              document.getElementById('report-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+          },
         },
-      },
-    );
+      );
+    } catch {
+      // The mutation state renders the actionable error message in the report panel.
+    }
   };
 
   const handleClear = () => {
@@ -302,7 +488,7 @@ function Home() {
         </div>
 
         <footer className="mt-12 flex flex-col justify-between gap-3 border-t border-[hsl(var(--border))] pt-5 text-xs text-[hsl(var(--muted-foreground))] sm:flex-row">
-          <p>Built for curious minds in the biochemistry lab.</p>
+          <p>Developed by Muneeba Saddiqui</p>
           <p className="font-mono text-[10px] uppercase tracking-widest">BioLab / 01</p>
         </footer>
       </div>

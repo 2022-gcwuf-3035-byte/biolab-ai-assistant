@@ -229,9 +229,30 @@
   color: hsl(var(--primary));
 }
 
+.report-action-button {
+  transition: transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease, border-color 180ms ease;
+}
+
+.report-action-button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgba(31, 65, 58, 0.12);
+}
+
+.report-action-button:active {
+  transform: translateY(0);
+}
+
 .report-section {
   position: relative;
   padding-left: 1.5rem;
+  overflow: hidden;
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.report-section:hover {
+  transform: translateY(-1px);
+  border-color: hsl(var(--primary) / 0.28);
+  box-shadow: 0 8px 20px rgba(31, 65, 58, 0.06);
 }
 
 .report-section::before {
@@ -253,5 +274,9 @@
 
   .report-section {
     padding-left: 1.1rem;
+  }
+
+  .report-section:hover {
+    transform: none;
   }
 }
