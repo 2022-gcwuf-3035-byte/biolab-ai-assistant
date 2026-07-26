@@ -1,0 +1,1 @@
+- [Gemini model availability](gemini-model-availability.md) — use currently supported Gemini model IDs for new API-key users; older flash IDs may return a 404.

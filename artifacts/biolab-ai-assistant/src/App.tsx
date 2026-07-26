@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useGenerateLabReport } from '@workspace/api-client-react';
+import type { LabReport } from '@workspace/api-client-react';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { ArrowRight, Beaker, Check, ClipboardList, FlaskConical, RotateCcw, Sparkles, TestTube2 } from 'lucide-react';
+import { AlertCircle, ArrowRight, Beaker, Check, ClipboardList, FlaskConical, LoaderCircle, RotateCcw, Sparkles, TestTube2 } from 'lucide-react';
 import { useState } from 'react';
 import { Route, Switch, Router as WouterRouter } from 'wouter';
 import NotFound from '@/pages/not-found';
@@ -21,33 +23,6 @@ const initialForm: FormState = {
   materials: '',
   observations: '',
 };
-
-const reportSections = [
-  {
-    title: 'Principle',
-    body: 'Biochemical investigations use observable changes to connect a laboratory action with a molecular explanation. In this experiment, the observations are interpreted against the expected behavior of the selected sample and reagent system.',
-  },
-  {
-    title: 'Procedure',
-    body: 'The materials were arranged on a clean work surface. The experiment was carried out carefully according to the practical instructions, with measurements recorded as they were observed. The sample was compared with the appropriate reference or control wherever relevant.',
-  },
-  {
-    title: 'Precautions',
-    body: 'Use clean, labelled glassware and calibrated measuring equipment. Handle reagents with care, avoid cross-contamination, record readings immediately, and dispose of biological or chemical waste according to laboratory guidelines.',
-  },
-  {
-    title: 'Conclusion',
-    body: 'The experiment was completed successfully and the recorded observations provide evidence for the stated aim. Any small variation may be attributed to measurement uncertainty, handling technique, or changes in sample conditions.',
-  },
-];
-
-const vivaQuestions = [
-  ['What is the aim of this experiment?', 'The aim is to investigate the selected biochemical process and relate the observed result to its underlying principle.'],
-  ['Why is a control or reference useful?', 'It provides a comparison point, helping us distinguish an experimental effect from a background change or handling error.'],
-  ['Why should measurements be recorded immediately?', 'Immediate recording reduces recall errors and preserves the sequence and detail of the observation.'],
-  ['What can cause variation in a laboratory result?', 'Pipetting, timing, temperature, contamination, reagent condition, and instrument precision can all contribute to variation.'],
-  ['How can the experiment be improved?', 'Use consistent technique, repeat the measurement, include suitable controls, and report both the observation and its uncertainty.'],
-];
 
 function Field({
   id,
@@ -108,13 +83,20 @@ function EmptyReport() {
       </p>
       <div className="mt-7 flex items-center gap-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
         <span className="h-2 w-2 animate-[pulse-dot_2s_ease-in-out_infinite] rounded-full bg-[hsl(var(--accent))]" />
-        Local workspace · no data leaves this page
+         Powered by Gemini · review before submission
       </div>
     </div>
   );
 }
 
-function GeneratedReport({ form }: { form: FormState }) {
+function GeneratedReport({ form, report }: { form: FormState; report: LabReport }) {
+  const reportSections = [
+    { title: 'Principle', body: report.principle },
+    { title: 'Procedure', body: report.procedure },
+    { title: 'Precautions', body: report.precautions },
+    { title: 'Conclusion', body: report.conclusion },
+  ];
+
   return (
     <div className="report-enter space-y-6">
       <div className="flex items-start justify-between gap-4 border-b border-[hsl(var(--card-border))] pb-5">
@@ -140,9 +122,9 @@ function GeneratedReport({ form }: { form: FormState }) {
         </div>
       )}
 
-      <div className="space-y-6">
+       <div className="grid gap-4">
         {reportSections.map((section) => (
-          <section className="report-section" key={section.title} data-testid={`report-section-${section.title.toLowerCase()}`}>
+           <section className="report-section rounded-2xl border border-[hsl(var(--card-border))] bg-[hsl(var(--background))]/70 p-5 shadow-sm" key={section.title} data-testid={`report-section-${section.title.toLowerCase()}`}>
             <h3 className="font-serif text-xl text-[hsl(var(--foreground))]">{section.title}</h3>
             <p className="mt-2 text-sm leading-7 text-[hsl(var(--muted-foreground))]">{section.body}</p>
           </section>
@@ -157,9 +139,9 @@ function GeneratedReport({ form }: { form: FormState }) {
           </div>
           <span className="font-mono text-xs text-[hsl(var(--muted-foreground))]">05 prompts</span>
         </div>
-        <div className="space-y-3">
-          {vivaQuestions.map(([question, answer], index) => (
-            <div className="rounded-xl border border-[hsl(var(--card-border))] bg-[hsl(var(--background))]/65 p-4" key={question} data-testid={`viva-question-${index + 1}`}>
+         <div className="grid gap-3">
+          {report.vivaQuestions.map(({ question, answer }, index) => (
+             <div className="rounded-2xl border border-[hsl(var(--card-border))] bg-[hsl(var(--background))]/70 p-4 shadow-sm" key={question} data-testid={`viva-question-${index + 1}`}>
               <p className="text-sm font-semibold leading-6 text-[hsl(var(--foreground))]">
                 <span className="mr-2 font-mono text-xs text-[hsl(var(--primary))]">0{index + 1}</span>
                 {question}
@@ -181,23 +163,40 @@ function GeneratedReport({ form }: { form: FormState }) {
 
 function Home() {
   const [form, setForm] = useState<FormState>(initialForm);
-  const [hasReport, setHasReport] = useState(false);
+  const [report, setReport] = useState<LabReport | null>(null);
+  const reportMutation = useGenerateLabReport();
 
   const updateField = (field: keyof FormState, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
   };
 
-  const handleGenerate = () => {
-    setHasReport(true);
-    window.requestAnimationFrame(() => {
-      document.getElementById('report-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+  const handleGenerate = async () => {
+    setReport(null);
+    await reportMutation.mutateAsync(
+      { data: form },
+      {
+        onSuccess: (generatedReport) => {
+          setReport(generatedReport);
+          window.requestAnimationFrame(() => {
+            document.getElementById('report-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        },
+      },
+    );
   };
 
   const handleClear = () => {
     setForm(initialForm);
-    setHasReport(false);
+    setReport(null);
+    reportMutation.reset();
   };
+
+  const getErrorMessage = () => {
+    const error = reportMutation.error as { data?: { error?: string }; message?: string } | null;
+    return error?.data?.error ?? 'We could not generate the report right now. Please try again.';
+  };
+
+  const isGenerating = reportMutation.isPending;
 
   return (
     <main className="app-shell">
@@ -242,7 +241,7 @@ function Home() {
                 <h2 className="font-serif text-2xl text-[hsl(var(--foreground))]">Set the scene</h2>
                 <p className="mt-1.5 text-sm leading-6 text-[hsl(var(--muted-foreground))]">Start with what you know from the bench.</p>
               </div>
-              <span className="hidden font-mono text-[10px] text-[hsl(var(--muted-foreground))] sm:block">LOCAL ONLY</span>
+               <span className="hidden font-mono text-[10px] text-[hsl(var(--muted-foreground))] sm:block">GEMINI POWERED</span>
             </div>
 
             <div className="space-y-5">
@@ -253,9 +252,9 @@ function Home() {
             </div>
 
             <div className="mt-7 flex flex-col gap-3 border-t border-[hsl(var(--card-border))] pt-6 sm:flex-row">
-              <button type="button" data-testid="button-generate-report" onClick={handleGenerate} className="primary-button flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[hsl(var(--primary))] px-5 py-3 text-sm font-bold text-[hsl(var(--primary-foreground))] shadow-[0_5px_0_rgba(27,75,65,0.18)]">
-                Generate report
-                <ArrowRight size={17} />
+              <button type="button" data-testid="button-generate-report" onClick={() => void handleGenerate()} disabled={isGenerating || !form.experimentName.trim()} className="primary-button flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[hsl(var(--primary))] px-5 py-3 text-sm font-bold text-[hsl(var(--primary-foreground))] shadow-[0_5px_0_rgba(27,75,65,0.18)] disabled:cursor-not-allowed disabled:opacity-60">
+                {isGenerating ? 'Generating report' : 'Generate report'}
+                {isGenerating ? <LoaderCircle size={17} className="animate-spin" /> : <ArrowRight size={17} />}
               </button>
               <button type="button" data-testid="button-clear-form" onClick={handleClear} className="outline-button flex min-h-12 items-center justify-center gap-2 rounded-xl border border-[hsl(var(--border))] px-5 py-3 text-sm font-semibold text-[hsl(var(--muted-foreground))]">
                 <RotateCcw size={15} />
@@ -274,7 +273,31 @@ function Home() {
                 <p className="text-xs text-[hsl(var(--muted-foreground))]">Your structured study draft</p>
               </div>
             </div>
-            {hasReport ? <GeneratedReport form={form} /> : <EmptyReport />}
+            {reportMutation.error ? (
+              <div className="flex min-h-[510px] flex-col items-center justify-center rounded-2xl border border-[hsl(var(--destructive))]/25 bg-[hsl(var(--destructive))]/5 px-6 py-12 text-center">
+                <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[hsl(var(--destructive))]/10 text-[hsl(var(--destructive))]">
+                  <AlertCircle size={28} strokeWidth={1.8} />
+                </div>
+                <p className="mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.24em] text-[hsl(var(--destructive))]">Report unavailable</p>
+                <h2 data-testid="text-report-error" className="max-w-md font-serif text-2xl leading-tight text-[hsl(var(--foreground))]">
+                  {getErrorMessage()}
+                </h2>
+                <p className="mt-3 max-w-sm text-sm leading-6 text-[hsl(var(--muted-foreground))]">
+                  Check your project secrets and notes, then try generating the report again.
+                </p>
+              </div>
+            ) : isGenerating ? (
+              <div className="flex min-h-[510px] flex-col items-center justify-center rounded-2xl border border-dashed border-[hsl(var(--card-border))] bg-[hsl(var(--background))]/70 px-6 py-12 text-center">
+                <LoaderCircle size={34} className="animate-spin text-[hsl(var(--primary))]" />
+                <p className="mt-5 font-mono text-[10px] font-bold uppercase tracking-[0.24em] text-[hsl(var(--primary))]">Consulting Gemini</p>
+                <h2 className="mt-2 font-serif text-2xl leading-tight text-[hsl(var(--foreground))]">Structuring your report.</h2>
+                <p className="mt-3 max-w-sm text-sm leading-6 text-[hsl(var(--muted-foreground))]">Your notes are being shaped into a clear laboratory report.</p>
+              </div>
+            ) : report ? (
+              <GeneratedReport form={form} report={report} />
+            ) : (
+              <EmptyReport />
+            )}
           </section>
         </div>
 

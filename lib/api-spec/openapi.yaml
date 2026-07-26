@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: reports
+    description: AI-generated laboratory reports
 paths:
   /healthz:
     get:
@@ -24,6 +26,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /reports/generate:
+    post:
+      operationId: generateLabReport
+      tags: [reports]
+      summary: Generate a laboratory report
+      description: Generates a structured laboratory report from student-provided experiment notes using Google Gemini.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReportInput"
+      responses:
+        "200":
+          description: Generated laboratory report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabReport"
+        "400":
+          description: Invalid report input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Gemini API key is not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +66,61 @@ components:
           type: string
       required:
         - status
+    ReportInput:
+      type: object
+      properties:
+        experimentName:
+          type: string
+          minLength: 1
+        aim:
+          type: string
+        materials:
+          type: string
+        observations:
+          type: string
+      required:
+        - experimentName
+        - aim
+        - materials
+        - observations
+    VivaQuestion:
+      type: object
+      properties:
+        question:
+          type: string
+        answer:
+          type: string
+      required:
+        - question
+        - answer
+    LabReport:
+      type: object
+      properties:
+        principle:
+          type: string
+        procedure:
+          type: string
+        precautions:
+          type: string
+        conclusion:
+          type: string
+        vivaQuestions:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/VivaQuestion"
+      required:
+        - principle
+        - procedure
+        - precautions
+        - conclusion
+        - vivaQuestions
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
 
